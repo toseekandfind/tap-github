@@ -839,6 +839,15 @@ class ProjectItemsStream(GitHubGraphqlStream):
         row["org"] = context["org"]
         row["project_number"] = context["project_number"]
 
+        # The GraphQL response returns numeric database ids, but the stream
+        # schema declares these id fields as strings. Coerce them here to
+        # avoid jsonschema ValidationError. See issue #514.
+        if row.get("id") is not None:
+            row["id"] = str(row["id"])
+        creator = row.get("creator")
+        if isinstance(creator, dict) and creator.get("id") is not None:
+            creator["id"] = str(creator["id"])
+
         # Process dynamic field values into a list of objects
         field_values_output: list[dict[str, Any]] = []
 
@@ -867,11 +876,23 @@ class ProjectItemsStream(GitHubGraphqlStream):
                 # Copy all the values
                 for key in ["node_id", "id", "created_at", "updated_at"]:
                     if key in field_value_data:
-                        entry[key] = field_value_data[key]
+                        value = field_value_data[key]
+                        # GraphQL's databaseId is returned as an integer, but
+                        # the schema declares `id` as a string (see class schema
+                        # below). Coerce to string so jsonschema validation
+                        # doesn't reject the record. See issue #514.
+                        if key == "id" and value is not None:
+                            value = str(value)
+                        entry[key] = value
 
-                # Copy creator if present
+                # Copy creator if present. `creator.id` also comes from
+                # databaseId (see ACTOR_FRAGMENT) and must be stringified to
+                # match the schema.
                 if "creator" in field_value_data:
-                    entry["creator"] = field_value_data["creator"]
+                    creator = field_value_data["creator"]
+                    if isinstance(creator, dict) and creator.get("id") is not None:
+                        creator = {**creator, "id": str(creator["id"])}
+                    entry["creator"] = creator
 
                 # Extract the actual value based on type
                 if value_type == "ProjectV2ItemFieldTextValue":
